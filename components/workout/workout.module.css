@@ -1,4 +1,4 @@
-/* Sculpt — dark theme with a rose accent, mobile first */
+/* Sculpt — dark theme with a blue accent, mobile first */
 
 .app {
   --line: rgba(255, 255, 255, 0.1);
@@ -6,8 +6,8 @@
   --panel-2: rgba(255, 255, 255, 0.08);
   --text: #f5f5f5;
   --muted: #a3a3a3;
-  --accent: #db5585;
-  --accent-soft: rgba(219, 85, 133, 0.15);
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.15);
   --ok: #3ddc84;
   --ok-soft: rgba(61, 220, 132, 0.14);
 
@@ -501,7 +501,7 @@
 }
 
 .today {
-  border-color: rgba(219, 85, 133, 0.45);
+  border-color: rgba(61, 139, 255, 0.45);
 }
 
 /* Week editor rows: name on its own line on phones */
@@ -590,10 +590,10 @@
 
 /* Rest timer — floats above the site footer */
 /* ---------------------------------------------------------------- Rest timer */
-/* Floating card above the tab bar; colour follows the phase: rose → amber (last 10 s) → green. */
+/* Floating card above the tab bar; colour follows the phase: blue → amber (last 10 s) → green. */
 .timer {
   --phase: var(--accent);
-  --phase-glow: rgba(219, 85, 133, 0.35);
+  --phase-glow: rgba(61, 139, 255, 0.35);
   position: fixed;
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom) + 66px);

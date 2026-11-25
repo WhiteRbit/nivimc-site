@@ -51,7 +51,7 @@ export function useRestTimer() {
 const RING_R = 44;
 const RING_C = 2 * Math.PI * RING_R;
 
-// Rest countdown: a ring that drains smoothly, shifts rose → amber (last 10 s) → green,
+// Rest countdown: a ring that drains smoothly, shifts blue → amber (last 10 s) → green,
 // ticks at 3-2-1 and chimes at zero. Opens full screen; tap the ring to shrink it, tap again to enlarge.
 export function RestTimer({ rest, setRest, audioRef }) {
   const [now, setNow] = useState(() => Date.now());
