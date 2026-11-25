@@ -9,10 +9,10 @@ import { liftPlan, liftSkipped, nextLiftDay } from "./LiftBlock";
 import { ACTIVE_EXERCISES, EXERCISE_BY_ID, searchExercises } from "@/lib/workout/exercises";
 import { suggestFor } from "@/lib/workout/angles";
 import { REGIONS, musclesFor } from "@/lib/workout/muscles";
-import { LIFTS, isBikini, isProgressive } from "@/lib/workout/program";
+import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
-import { bikiniDay, stageNotes } from "@/lib/workout/bikini";
+import { bikiniDay, learnedSession, stageNotes, weekSessions } from "@/lib/workout/bikini";
 
 // Step 1: daily lifts at the top, then pick muscles on the body and get exercises that
 // cover each one from every angle. "Add to today's workout" moves on to step 2.
@@ -33,8 +33,17 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
 
   // Bikini Pro plan: today's session leads. Each exercise can be unticked or switched,
   // and "Short on time?" keeps only the first ones that fit.
-  const session = bikini ? bikiniDay(dateKey) : null;
-  const [sessionOff, setSessionOff] = useState({}); // planned exercise id → unticked
+  // The session can come from another weekday (day.planDay), and once you've logged it,
+  // it shows your usual version: the exercises you actually did last time.
+  const planSession = bikini ? bikiniDay(dateKey, day.planDay) : null;
+  const [usePlan, setUsePlan] = useState(false); // show the plan's exercises instead of your usual
+  const [pickingDay, setPickingDay] = useState(false);
+  const learned = planSession ? learnedSession(planSession, state.logs, dateKey, (id) => EXERCISE_BY_ID[id]?.group === "core") : null;
+  const session = planSession && learned && !usePlan ? { ...planSession, ex: learned.ex } : planSession;
+  const [sessionOff, setSessionOff] = useState({}); // planned exercise id → unticked (true) or ticked (false)
+  // Coming back mid-workout to add something: nothing is ticked until you pick it.
+  const fresh = day.exercises.length === 0;
+  const isOff = (e) => sessionOff[e.planned] ?? !fresh;
   const [sessionSwap, setSessionSwap] = useState({}); // planned exercise id → switched-to id
   const [fit, setFit] = useState(null); // minutes to fit the session into
   const sessionRows = (session?.ex ?? [])
@@ -44,7 +53,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
   const sessionTimes = sessionRows.reduce((acc, e) => [...acc, (acc.at(-1) ?? 0) + exerciseMinutes(state.settings, e.sets)], []);
   const fitTime = sessionTimes.at(-1) ?? 0;
   const sessionFits = sessionTimes.map((t) => !fit || t <= fit);
-  const sessionChosen = sessionRows.filter((e, i) => !sessionOff[e.planned] && sessionFits[i]);
+  const sessionChosen = sessionRows.filter((e, i) => !isOff(e) && sessionFits[i]);
   const trimSession = Boolean(session && !session.rest && sessionRows.length); // time chips trim the plan
   const addSession = (d) => {
     for (const e of sessionChosen) {
@@ -186,7 +195,24 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
         <section className={`${styles.card} ${styles.squatCard}`}>
           <div className={styles.sectionHead}>
             <span className={styles.sectionTitle}>{session.title}</span>
-            <span className={styles.exMeta}>Bikini Pro{session.deload ? " · deload" : ""}</span>
+            <button className={styles.linkBtn} onClick={() => setPickingDay(true)}>
+              Switch day
+            </button>
+          </div>
+          <div className={styles.exMeta}>
+            {session.weekday !== fromKey(dateKey).getDay() ? `${DAY_NAMES[session.weekday]}'s session · ` : ""}
+            {learned && !usePlan
+              ? `Your usual, from ${DAY_NAMES[fromKey(learned.from).getDay()].slice(0, 3)} ${learned.from.slice(5).replace("-", "/")}`
+              : "Bikini Pro plan"}
+            {session.deload ? " · deload" : ""}
+            {learned && (
+              <>
+                {" · "}
+                <button className={styles.linkBtn} style={{ padding: 0 }} onClick={() => setUsePlan(!usePlan)}>
+                  {usePlan ? "Use my usual" : "Use the plan"}
+                </button>
+              </>
+            )}
           </div>
           {stageNotes(dateKey).map((n) => (
             <p key={n} className={styles.notice}>
@@ -205,7 +231,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                     key={e.planned}
                     exId={e.exId}
                     meta={`${e.sets} × ${e.reps}${e.build ? ` · ${e.build}` : ""}${e.note ? ` · ${e.note}` : ""}${sessionFits[i] ? "" : " · doesn't fit"}`}
-                    checked={!sessionOff[e.planned] && sessionFits[i]}
+                    checked={!isOff(e) && sessionFits[i]}
                     onCheck={(v) => setSessionOff((m) => ({ ...m, [e.planned]: !v }))}
                     onSwitch={() =>
                       setSwitching({
@@ -464,6 +490,64 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
         </p>
       )}
 
+      {pickingDay && session && (
+        <div className={styles.backdrop} onClick={() => setPickingDay(false)} role="presentation">
+          <div className={styles.modal} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Switch day">
+            <div className={styles.sectionHead}>
+              <div className={styles.grow}>
+                <div className={styles.sectionTitle}>Do another day&apos;s session</div>
+                <div className={styles.exMeta}>Equipment busy? Swap in a day that uses what&apos;s free.</div>
+              </div>
+              <button className={`${styles.btn} ${styles.btnSmall}`} onClick={() => setPickingDay(false)}>
+                Close
+              </button>
+            </div>
+            <ul className={styles.list} style={{ marginTop: 8 }}>
+              {weekSessions(dateKey)
+                .filter((d) => !d.rest)
+                .map((d) => {
+                  const own = d.weekday === fromKey(dateKey).getDay();
+                  const current = d.weekday === session.weekday;
+                  return (
+                    <li key={d.weekday} className={styles.exRow}>
+                      <div className={styles.grow}>
+                        <div className={styles.exName} style={current ? { color: "var(--accent)" } : undefined}>
+                          {d.title}
+                          <span className={styles.exMeta}>
+                            {" "}
+                            · {DAY_NAMES[d.weekday]}
+                            {own ? " (today's plan)" : ""}
+                          </span>
+                        </div>
+                        <div className={styles.exMeta}>
+                          {(learnedSession(d, state.logs, dateKey)?.ex ?? d.ex).map((e) => EXERCISE_BY_ID[e.exId]?.name).join(" · ")}
+                        </div>
+                      </div>
+                      <button
+                        className={`${styles.btn} ${styles.btnSmall} ${current ? "" : styles.btnPrimary}`}
+                        disabled={current}
+                        onClick={() => {
+                          edit((dd) => {
+                            dd.planDay = own ? null : d.weekday;
+                            dd.title = d.title;
+                          });
+                          setSessionOff({});
+                          setSessionSwap({});
+                          setUsePlan(false);
+                          setFit(null);
+                          setPickingDay(false);
+                        }}
+                      >
+                        {current ? "Now" : "Do this"}
+                      </button>
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {switching && (
         <SwapSheet
           exId={switching.exId}
@@ -486,7 +570,9 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
         ) : (
           <button className={`${styles.btn} ${styles.btnPrimary} ${styles.btnBlock}`} onClick={add}>
             {total > 0
-              ? `Start · ${total} exercise${total > 1 ? "s" : ""}`
+              ? day.exercises.length
+                ? `Add ${total} to workout`
+                : `Start · ${total} exercise${total > 1 ? "s" : ""}`
               : day.exercises.length || !LIFTS.some((l) => !liftSkipped(state, day, l, dateKey))
                 ? "Go to workout"
                 : "Start with main lifts"}
