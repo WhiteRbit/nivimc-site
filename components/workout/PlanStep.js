@@ -7,12 +7,12 @@ import SwapSheet from "./SwapSheet";
 import MuscleMap from "./MuscleMap";
 import { liftPlan, liftSkipped, nextLiftDay } from "./LiftBlock";
 import { ACTIVE_EXERCISES, EXERCISE_BY_ID, searchExercises } from "@/lib/workout/exercises";
-import { suggestFor } from "@/lib/workout/angles";
+import { missingAngles, suggestFor } from "@/lib/workout/angles";
 import { REGIONS, musclesFor } from "@/lib/workout/muscles";
 import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
-import { bikiniDay, learnedSession, stageNotes, weekSessions } from "@/lib/workout/bikini";
+import { bikiniDay, focusRegions, learnedSession, stageNotes, weekSessions } from "@/lib/workout/bikini";
 
 // Step 1: daily lifts at the top, then pick muscles on the body and get exercises that
 // cover each one from every angle. "Add to today's workout" moves on to step 2.
@@ -55,6 +55,19 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
   const sessionFits = sessionTimes.map((t) => !fit || t <= fit);
   const sessionChosen = sessionRows.filter((e, i) => !isOff(e) && sessionFits[i]);
   const trimSession = Boolean(session && !session.rest && sessionRows.length); // time chips trim the plan
+
+  // Angles the session misses for the muscles it works hardest: suggested, unticked.
+  const [gapOn, setGapOn] = useState({}); // angle key → ticked
+  const [gapSwap, setGapSwap] = useState({}); // angle key → switched-to id
+  const gapSets = session?.ex?.find((e) => e.kind !== "core")?.sets ?? 3;
+  const gaps =
+    session && !session.rest
+      ? missingAngles([...inWorkout, ...sessionChosen.map((e) => e.exId)], {
+          regions: focusRegions(session.title),
+          avoid: sessionRows.map((e) => e.exId),
+        }).map((g) => ({ ...g, exId: gapSwap[g.key] ?? g.exId }))
+      : [];
+  const gapChosen = gaps.filter((g) => gapOn[g.key]);
   const addSession = (d) => {
     for (const e of sessionChosen) {
       if (d.exercises.some((x) => x.exId === e.exId)) continue;
@@ -64,6 +77,16 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
         targetReps: e.reps,
         note: e.note,
         sets: Array.from({ length: e.sets }, newSet),
+      });
+    }
+    for (const g of gapChosen) {
+      if (d.exercises.some((x) => x.exId === g.exId)) continue;
+      d.exercises.push({
+        exId: g.exId,
+        targetSets: gapSets,
+        targetReps: g.angle.reps,
+        note: g.angle.label,
+        sets: Array.from({ length: gapSets }, newSet),
       });
     }
     if (!d.title && sessionChosen.length) d.title = session.title;
@@ -76,7 +99,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
   // Every other exercise that mainly works the muscle, so nothing is hidden.
   const othersFor = (region) => ACTIVE_EXERCISES.filter((e) => musclesFor(e.id).primary.includes(region) && !picked.has(e.id));
   const extraChosen = extra.filter((id) => !picked.has(id));
-  const total = sessionChosen.length + chosen.length + extraChosen.length;
+  const total = sessionChosen.length + gapChosen.length + chosen.length + extraChosen.length;
 
   const toggleExtra = (id, v) => setExtra((cur) => (v ? [...cur, id] : cur.filter((x) => x !== id)));
   const found = query.trim() ? searchExercises(query).filter((e) => !picked.has(e.id)) : []; // already in the workout or suggested above: left out
@@ -177,6 +200,8 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
     setQuery("");
     setSessionOff({});
     setSessionSwap({});
+    setGapOn({});
+    setGapSwap({});
     setFit(null);
     onStart();
   };
@@ -248,6 +273,37 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                 ))}
               </ul>
               {!sessionRows.length && <p style={{ marginTop: 6 }}>All of today&apos;s session is in your workout.</p>}
+              {gaps.length > 0 && (
+                <>
+                  <div className={styles.sectionHead} style={{ marginTop: 12 }}>
+                    <span className={styles.sectionTitle}>Missing angles</span>
+                    <span className={styles.exMeta}>tick to add</span>
+                  </div>
+                  <ul className={styles.list}>
+                    {gaps.map((g) => (
+                      <ExRow
+                        key={g.key}
+                        exId={g.exId}
+                        meta={`${REGIONS[g.region]} · ${g.angle.label} · ${gapSets} × ${g.angle.reps}`}
+                        checked={Boolean(gapOn[g.key])}
+                        onCheck={(v) => setGapOn((m) => ({ ...m, [g.key]: v }))}
+                        onSwitch={() =>
+                          setSwitching({
+                            exId: g.exId,
+                            region: g.region,
+                            preferred: { label: g.angle.label, ids: g.angle.options },
+                            exclude: [...inWorkout, ...sessionRows.map((x) => x.exId)],
+                            onPick: (id) => {
+                              setGapSwap((m) => ({ ...m, [g.key]: id }));
+                              setGapOn((m) => ({ ...m, [g.key]: true }));
+                            },
+                          })
+                        }
+                      />
+                    ))}
+                  </ul>
+                </>
+              )}
               {session.lower && state.settings.lowerNote && (
                 <p className={styles.exMeta} style={{ marginTop: 8 }}>
                   {state.settings.lowerNote}
@@ -533,6 +589,8 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                           });
                           setSessionOff({});
                           setSessionSwap({});
+                          setGapOn({});
+                          setGapSwap({});
                           setUsePlan(false);
                           setFit(null);
                           setPickingDay(false);
