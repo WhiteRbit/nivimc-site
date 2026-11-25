@@ -65,6 +65,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
       ? missingAngles([...inWorkout, ...sessionChosen.map((e) => e.exId)], {
           regions: focusRegions(session.title),
           avoid: sessionRows.map((e) => e.exId),
+          matOnly: /\bmat\b/i.test(session.title),
         }).map((g) => ({ ...g, exId: gapSwap[g.key] ?? g.exId }))
       : [];
   const gapChosen = gaps.filter((g) => gapOn[g.key]);
