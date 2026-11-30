@@ -29,6 +29,7 @@ export default function SettingsView({ state, update, reset, installer }) {
 
   const set = (key, value) => update((s) => ({ ...s, settings: { ...s.settings, [key]: value } }));
   const progressive = isProgressive(settings);
+  const mode = settings.trainingMode ?? "bikini"; // bikini, daily or progressive
   const dayKey = (lift) => (lift === "deadlift" ? "deadliftDays" : "squatDays");
   const toggleDay = (lift, wd) => {
     const cur = settings[dayKey(lift)] ?? [];
@@ -109,15 +110,15 @@ export default function SettingsView({ state, update, reset, installer }) {
             <button
               key={m.id}
               role="radio"
-              aria-checked={(progressive ? "progressive" : "daily") === m.id}
-              className={`${styles.btn} ${styles.btnSmall} ${(progressive ? "progressive" : "daily") === m.id ? styles.btnPrimary : ""}`}
+              aria-checked={mode === m.id}
+              className={`${styles.btn} ${styles.btnSmall} ${mode === m.id ? styles.btnPrimary : ""}`}
               onClick={() => set("trainingMode", m.id)}
             >
               {m.short}
             </button>
           ))}
         </div>
-        <p style={{ marginTop: 8 }}>{TRAINING_MODES.find((m) => m.id === (progressive ? "progressive" : "daily")).blurb}</p>
+        <p style={{ marginTop: 8 }}>{TRAINING_MODES.find((m) => m.id === mode)?.blurb}</p>
         <p style={{ marginTop: 6 }}>You can switch any time; your history stays and the next targets adjust.</p>
         <label className={styles.exMeta} style={{ display: "block", marginTop: 12 }}>
           Reminder on lower-body days (e.g. an injury cue)
@@ -186,7 +187,13 @@ export default function SettingsView({ state, update, reset, installer }) {
       </section>
 
       <section className={styles.card}>
-        <div className={styles.label}>{progressive ? "Main lifts · progressive overload" : "Daily pyramid lifts"}</div>
+        <div className={styles.label}>
+          {progressive
+            ? "Main lifts · progressive overload"
+            : mode === "bikini"
+              ? "Squat & deadlift pyramids (optional add-ons)"
+              : "Daily pyramid lifts"}
+        </div>
         <ul className={styles.list} style={{ marginTop: 4 }}>
           {progressive &&
             LIFTS.map((l) => (
@@ -224,16 +231,18 @@ export default function SettingsView({ state, update, reset, installer }) {
                   aria-label="Pyramid reps per set"
                 />
               </li>
-              <li className={styles.listItem}>
-                <label className={`${styles.toggle} ${styles.grow}`} style={{ fontSize: "0.9rem", color: "var(--text)" }}>
-                  <input
-                    type="checkbox"
-                    checked={settings.dailyDeadlift !== false}
-                    onChange={(e) => set("dailyDeadlift", e.target.checked)}
-                  />
-                  Include the deadlift pyramid every day
-                </label>
-              </li>
+              {mode === "daily" && (
+                <li className={styles.listItem}>
+                  <label className={`${styles.toggle} ${styles.grow}`} style={{ fontSize: "0.9rem", color: "var(--text)" }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.dailyDeadlift !== false}
+                      onChange={(e) => set("dailyDeadlift", e.target.checked)}
+                    />
+                    Include the deadlift pyramid every day
+                  </label>
+                </li>
+              )}
             </>
           )}
           {NUMBER_FIELDS.filter((f) => (progressive ? !f.daily : !f.progressive)).map((f) => (

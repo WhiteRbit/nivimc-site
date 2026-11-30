@@ -10,7 +10,8 @@ import WorkoutPicker from "./WorkoutPicker";
 import SessionSummary from "./SessionSummary";
 import WorkoutTime from "./WorkoutTime";
 import PlanStep from "./PlanStep";
-import LiftBlock, { liftSkipped } from "./LiftBlock";
+import LiftBlock, { liftPlan, liftSkipped } from "./LiftBlock";
+import { exerciseMinutes, liftMinutes } from "@/lib/workout/builder";
 import { EXERCISE_BY_ID, customId } from "@/lib/workout/exercises";
 import { DAY_NAMES, LIFTS, accessoryTarget, fromKey, isBikini, isProgressive, shiftDate, weekdayOf } from "@/lib/workout/program";
 import { lastPerformance, newSet, postponeExercises, snapshotFromWeekday, viewDay, withDay } from "@/lib/workout/log";
@@ -166,6 +167,28 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
   const nextLabel = DAY_NAMES[weekdayOf(nextKey)];
   const unfinished = day.exercises.map((e, i) => (e.sets.some((x) => !x.done) ? i : -1)).filter((i) => i >= 0);
 
+  // Estimated session length from what's in the workout now: sets, rest between them and
+  // setup per exercise (same model as "Short on time?"). "Left" counts the unticked sets.
+  const parts = [
+    ...LIFTS.filter((l) => !liftSkipped(state, day, l, dateKey)).map((l) => {
+      const plan = liftPlan(state, day, dateKey, l).sets;
+      const open = Math.max(0, plan.length - day[l.key].sets.filter((x) => x.done).length);
+      const total = liftMinutes(state.settings, liftPlan(state, day, dateKey, l).isLight);
+      return { total, left: Math.round((total * open) / plan.length), sets: plan.length };
+    }),
+    ...day.exercises.map((e) => {
+      const open = e.sets.filter((x) => !x.done).length;
+      return {
+        total: exerciseMinutes(state.settings, e.sets.length),
+        left: open ? exerciseMinutes(state.settings, open) : 0,
+        sets: e.sets.length,
+      };
+    }),
+  ];
+  const estTotal = parts.reduce((t, x) => t + x.total, 0);
+  const estLeft = parts.reduce((t, x) => t + x.left, 0);
+  const estSets = parts.reduce((t, x) => t + x.sets, 0);
+
   // Push unfinished sets to the next day; keeps the previous state so the move can be undone.
   const postpone = (indexes) => {
     const { state: next, moved } = postponeExercises(state, dateKey, indexes, nextKey, (id) => EXERCISE_BY_ID[id]?.name ?? id);
@@ -224,6 +247,25 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
           onSetDone={onSetDone}
         />
       ))}
+
+      {parts.length > 0 && (
+        <section className={`${styles.card} ${styles.estimate}`} aria-live="polite">
+          <div>
+            <div className={styles.exMeta}>Estimated session</div>
+            <div className={styles.estNum}>~{estTotal} min</div>
+            <div className={styles.exMeta}>
+              {parts.length} exercise{parts.length > 1 ? "s" : ""} · {estSets} sets
+            </div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div className={styles.exMeta}>Left</div>
+            <div className={styles.estNum} style={{ color: estLeft ? "var(--accent)" : "var(--ok)" }}>
+              {estLeft ? `~${estLeft} min` : "Done"}
+            </div>
+            <div className={styles.exMeta}>{estLeft ? "unticked sets" : "all sets ticked"}</div>
+          </div>
+        </section>
+      )}
 
       <button className={`${styles.btn} ${styles.btnGhost} ${styles.btnBlock}`} style={{ marginBottom: 10 }} onClick={() => goTo("plan")}>
         + Add exercises
