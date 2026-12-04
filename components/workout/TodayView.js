@@ -10,9 +10,10 @@ import WorkoutPicker from "./WorkoutPicker";
 import SessionSummary from "./SessionSummary";
 import WorkoutTime from "./WorkoutTime";
 import PlanStep from "./PlanStep";
-import LiftBlock, { liftSkipped } from "./LiftBlock";
-import { EXERCISE_BY_ID } from "@/lib/workout/exercises";
-import { DAY_NAMES, LIFTS, accessoryTarget, fromKey, isProgressive, shiftDate, weekdayOf } from "@/lib/workout/program";
+import LiftBlock, { liftPlan, liftSkipped } from "./LiftBlock";
+import { exerciseMinutes, liftMinutes } from "@/lib/workout/builder";
+import { EXERCISE_BY_ID, customId } from "@/lib/workout/exercises";
+import { DAY_NAMES, LIFTS, accessoryTarget, fromKey, isBikini, isProgressive, shiftDate, weekdayOf } from "@/lib/workout/program";
 import { lastPerformance, newSet, postponeExercises, snapshotFromWeekday, viewDay, withDay } from "@/lib/workout/log";
 
 const STEPS = [
@@ -107,6 +108,13 @@ export default function TodayView({ state, update, dateKey, setDateKey, todayKey
           edit={edit}
           planned={planDay}
           onUseRoutine={() => setChoosing(true)}
+          addCustom={(name) => {
+            const id = customId(name);
+            update((s) =>
+              s.custom?.some((c) => c.id === id) ? s : { ...s, custom: [...(s.custom ?? []), { id, name: name.trim().slice(0, 80) }] },
+            );
+            return id;
+          }}
           onStart={() => window.scrollTo({ top: 0 })}
         />
       )}
@@ -159,6 +167,28 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
   const nextLabel = DAY_NAMES[weekdayOf(nextKey)];
   const unfinished = day.exercises.map((e, i) => (e.sets.some((x) => !x.done) ? i : -1)).filter((i) => i >= 0);
 
+  // Estimated session length from what's in the workout now: sets, rest between them and
+  // setup per exercise (same model as "Short on time?"). "Left" counts the unticked sets.
+  const parts = [
+    ...LIFTS.filter((l) => !liftSkipped(state, day, l, dateKey)).map((l) => {
+      const plan = liftPlan(state, day, dateKey, l).sets;
+      const open = Math.max(0, plan.length - day[l.key].sets.filter((x) => x.done).length);
+      const total = liftMinutes(state.settings, liftPlan(state, day, dateKey, l).isLight);
+      return { total, left: Math.round((total * open) / plan.length), sets: plan.length };
+    }),
+    ...day.exercises.map((e) => {
+      const open = e.sets.filter((x) => !x.done).length;
+      return {
+        total: exerciseMinutes(state.settings, e.sets.length),
+        left: open ? exerciseMinutes(state.settings, open) : 0,
+        sets: e.sets.length,
+      };
+    }),
+  ];
+  const estTotal = parts.reduce((t, x) => t + x.total, 0);
+  const estLeft = parts.reduce((t, x) => t + x.left, 0);
+  const estSets = parts.reduce((t, x) => t + x.sets, 0);
+
   // Push unfinished sets to the next day; keeps the previous state so the move can be undone.
   const postpone = (indexes) => {
     const { state: next, moved } = postponeExercises(state, dateKey, indexes, nextKey, (id) => EXERCISE_BY_ID[id]?.name ?? id);
@@ -205,7 +235,7 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
           count={day.exercises.length}
           units={units}
           last={lastPerformance(state.logs, ex.exId, dateKey)}
-          progressive={isProgressive(state.settings)}
+          progressive={isProgressive(state.settings) || isBikini(state.settings)}
           settings={state.settings}
           edit={edit}
           onMove={(by) => move(index, by)}
@@ -213,9 +243,29 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
           onPostpone={() => postpone([index])}
           nextLabel={nextLabel}
           dayLabel={(k) => DAY_NAMES[weekdayOf(k)]}
+          nextName={EXERCISE_BY_ID[day.exercises[index + 1]?.exId]?.name}
           onSetDone={onSetDone}
         />
       ))}
+
+      {parts.length > 0 && (
+        <section className={`${styles.card} ${styles.estimate}`} aria-live="polite">
+          <div>
+            <div className={styles.exMeta}>Estimated session</div>
+            <div className={styles.estNum}>~{estTotal} min</div>
+            <div className={styles.exMeta}>
+              {parts.length} exercise{parts.length > 1 ? "s" : ""} · {estSets} sets
+            </div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div className={styles.exMeta}>Left</div>
+            <div className={styles.estNum} style={{ color: estLeft ? "var(--accent)" : "var(--ok)" }}>
+              {estLeft ? `~${estLeft} min` : "Done"}
+            </div>
+            <div className={styles.exMeta}>{estLeft ? "unticked sets" : "all sets ticked"}</div>
+          </div>
+        </section>
+      )}
 
       <button className={`${styles.btn} ${styles.btnGhost} ${styles.btnBlock}`} style={{ marginBottom: 10 }} onClick={() => goTo("plan")}>
         + Add exercises
@@ -302,6 +352,7 @@ function ExerciseCard({
   onMove,
   onSwap,
   onSetDone,
+  nextName,
   onPostpone,
   nextLabel,
   dayLabel,
@@ -309,12 +360,18 @@ function ExerciseCard({
   const info = EXERCISE_BY_ID[ex.exId];
   const allDone = ex.sets.length > 0 && ex.sets.every((s) => s.done);
   // Progressive overload: next step from last time (more weight once every set hits the top reps).
-  const next = progressive ? accessoryTarget(last, ex.targetReps, settings) : null;
+  const assisted = Boolean(info?.assisted);
+  const next = progressive ? accessoryTarget(last, ex.targetReps, settings, assisted) : null;
 
   const writeSet = (i, fn) => edit((d) => (d.exercises[index].sets[i] = fn(d.exercises[index].sets[i])));
 
   const lastText = last ? last.sets.map((s) => `${s.weight || "BW"}×${s.reps || "?"}`).join(", ") : null;
-  const meta = [`${ex.targetSets} × ${ex.targetReps}`, lastText && `last ${lastText}`, ex.carriedFrom && `from ${dayLabel(ex.carriedFrom)}`]
+  const meta = [
+    `${ex.targetSets} × ${ex.targetReps}`,
+    ex.note,
+    lastText && `last ${lastText}`,
+    ex.carriedFrom && `from ${dayLabel(ex.carriedFrom)}`,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -348,13 +405,19 @@ function ExerciseCard({
       <SetTable
         sets={ex.sets}
         units={units}
+        weightLabel={assisted ? `Assist ${units}` : undefined}
         placeholder={(i) => ({
           weight: next?.weight || last?.sets[i]?.weight || last?.sets[last.sets.length - 1]?.weight || null,
           reps: ex.targetReps,
         })}
         onChange={(i, field, value) => writeSet(i, (s) => ({ ...s, [field]: value }))}
         onToggle={(i, ph) => {
-          if (!ex.sets[i].done) onSetDone?.();
+          if (!ex.sets[i].done) {
+            // What the rest timer shows as next: this exercise's next open set, else the next exercise.
+            const open = ex.sets.findIndex((s, k) => k !== i && !s.done);
+            const name = info?.name ?? "this exercise";
+            onSetDone?.(undefined, open >= 0 ? `${name} · set ${open + 1} of ${ex.sets.length}` : (nextName ?? "finish your workout"));
+          }
           writeSet(i, (s) => toggleSet(s, ph));
         }}
       />
