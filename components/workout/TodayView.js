@@ -107,6 +107,7 @@ export default function TodayView({ state, update, dateKey, setDateKey, todayKey
           dateKey={dateKey}
           edit={edit}
           planned={planDay}
+          setSettings={(patch) => update((s) => ({ ...s, settings: { ...s.settings, ...patch } }))}
           onUseRoutine={() => setChoosing(true)}
           addCustom={(name) => {
             const id = customId(name);

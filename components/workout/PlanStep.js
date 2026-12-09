@@ -12,11 +12,11 @@ import { REGIONS, musclesFor } from "@/lib/workout/muscles";
 import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
-import { bikiniDay, focusRegions, learnedSession, stageNotes, weekSessions } from "@/lib/workout/bikini";
+import { bikiniDay, focusRegions, learnedSession, stageNotes, usualWeekday, weekSessions } from "@/lib/workout/bikini";
 
 // Step 1: daily lifts at the top, then pick muscles on the body and get exercises that
 // cover each one from every angle. "Add to today's workout" moves on to step 2.
-export default function PlanStep({ state, day, dateKey, edit, planned, onUseRoutine, onStart, addCustom }) {
+export default function PlanStep({ state, day, dateKey, edit, setSettings, planned, onUseRoutine, onStart, addCustom }) {
   const [regions, setRegions] = useState([]); // tapped muscles, in tap order
   const [choice, setChoice] = useState({}); // row key → chosen exercise id
   const [switching, setSwitching] = useState(null); // { exId, preferred, onPick } while the switch sheet is open
@@ -46,14 +46,21 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
   const isOff = (e) => sessionOff[e.planned] ?? !fresh;
   const [sessionSwap, setSessionSwap] = useState({}); // planned exercise id → switched-to id
   const [fit, setFit] = useState(null); // minutes to fit the session into
-  const sessionRows = (session?.ex ?? [])
-    .map((e) => ({ ...e, planned: e.exId, exId: sessionSwap[e.exId] ?? e.exId }))
-    .filter((e) => !inWorkout.includes(e.exId));
+  // Every exercise of the session; ones already in today's workout (e.g. moved from
+  // yesterday) stay listed with a tick so the whole session is visible.
+  const sessionAll = (session?.ex ?? []).map((e) => {
+    const exId = sessionSwap[e.exId] ?? e.exId;
+    return { ...e, planned: e.exId, exId, inWorkout: inWorkout.includes(exId) };
+  });
+  const sessionRows = sessionAll.filter((e) => !e.inWorkout);
   // Running total of minutes after each exercise.
   const sessionTimes = sessionRows.reduce((acc, e) => [...acc, (acc.at(-1) ?? 0) + exerciseMinutes(state.settings, e.sets)], []);
   const fitTime = sessionTimes.at(-1) ?? 0;
   const sessionFits = sessionTimes.map((t) => !fit || t <= fit);
   const sessionChosen = sessionRows.filter((e, i) => !isOff(e) && sessionFits[i]);
+  const fitsFor = (e) => sessionFits[sessionRows.indexOf(e)] ?? true;
+  const todayWd = fromKey(dateKey).getDay();
+  const [makeUsual, setMakeUsual] = useState(false); // switch-day sheet: keep the swap every week
   const trimSession = Boolean(session && !session.rest && sessionRows.length); // time chips trim the plan
 
   // Angles the session misses for the muscles it works hardest: suggested, unticked.
@@ -226,7 +233,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
             </button>
           </div>
           <div className={styles.exMeta}>
-            {session.weekday !== fromKey(dateKey).getDay() ? `${DAY_NAMES[session.weekday]}'s session · ` : ""}
+            {session.weekday !== usualWeekday(todayWd) ? `${DAY_NAMES[session.weekday]}'s session · ` : ""}
             {learned && !usePlan
               ? `Your usual, from ${DAY_NAMES[fromKey(learned.from).getDay()].slice(0, 3)} ${learned.from.slice(5).replace("-", "/")}`
               : "Bikini Pro plan"}
@@ -252,28 +259,39 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
           ) : (
             <>
               <ul className={styles.list}>
-                {sessionRows.map((e, i) => (
-                  <ExRow
-                    key={e.planned}
-                    exId={e.exId}
-                    meta={`${e.sets} × ${e.reps}${e.build ? ` · ${e.build}` : ""}${e.note ? ` · ${e.note}` : ""}${sessionFits[i] ? "" : " · doesn't fit"}`}
-                    checked={!isOff(e) && sessionFits[i]}
-                    onCheck={(v) => setSessionOff((m) => ({ ...m, [e.planned]: !v }))}
-                    onSwitch={() =>
-                      setSwitching({
-                        exId: e.exId,
-                        region: musclesFor(e.exId).primary[0],
-                        exclude: [...inWorkout, ...sessionRows.map((x) => x.exId)],
-                        onPick: (id) => {
-                          setSessionSwap((m) => ({ ...m, [e.planned]: id }));
-                          setSessionOff((m) => ({ ...m, [e.planned]: false }));
-                        },
-                      })
-                    }
-                  />
-                ))}
+                {sessionAll.map((e) =>
+                  e.inWorkout ? (
+                    <ExRow
+                      key={e.planned}
+                      exId={e.exId}
+                      meta={`✓ In today's workout${(() => {
+                        const from = day.exercises.find((x) => x.exId === e.exId)?.carriedFrom;
+                        return from ? ` · moved from ${DAY_NAMES[fromKey(from).getDay()]}` : "";
+                      })()}`}
+                    />
+                  ) : (
+                    <ExRow
+                      key={e.planned}
+                      exId={e.exId}
+                      meta={`${e.sets} × ${e.reps}${e.build ? ` · ${e.build}` : ""}${e.note ? ` · ${e.note}` : ""}${fitsFor(e) ? "" : " · doesn't fit"}`}
+                      checked={!isOff(e) && fitsFor(e)}
+                      onCheck={(v) => setSessionOff((m) => ({ ...m, [e.planned]: !v }))}
+                      onSwitch={() =>
+                        setSwitching({
+                          exId: e.exId,
+                          region: musclesFor(e.exId).primary[0],
+                          exclude: [...inWorkout, ...sessionRows.map((x) => x.exId)],
+                          onPick: (id) => {
+                            setSessionSwap((m) => ({ ...m, [e.planned]: id }));
+                            setSessionOff((m) => ({ ...m, [e.planned]: false }));
+                          },
+                        })
+                      }
+                    />
+                  ),
+                )}
               </ul>
-              {!sessionRows.length && <p style={{ marginTop: 6 }}>All of today&apos;s session is in your workout.</p>}
+              {!sessionRows.length && <p style={{ marginTop: 6 }}>All of this session is in today&apos;s workout.</p>}
               {gaps.length > 0 && (
                 <>
                   <div className={styles.sectionHead} style={{ marginTop: 12 }}>
@@ -559,11 +577,20 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                 Close
               </button>
             </div>
+            <label className={styles.toggle} style={{ marginTop: 10 }}>
+              <input type="checkbox" checked={makeUsual} onChange={(e) => setMakeUsual(e.target.checked)} />
+              Make it my usual for {DAY_NAMES[todayWd]}s (swaps the two days every week)
+            </label>
+            {Object.keys(state.settings.dayMap ?? {}).length > 0 && (
+              <button className={styles.linkBtn} onClick={() => setSettings({ dayMap: {} })}>
+                Go back to the plan&apos;s day order
+              </button>
+            )}
             <ul className={styles.list} style={{ marginTop: 8 }}>
               {weekSessions(dateKey)
                 .filter((d) => !d.rest)
                 .map((d) => {
-                  const own = d.weekday === fromKey(dateKey).getDay();
+                  const own = d.weekday === usualWeekday(todayWd);
                   const current = d.weekday === session.weekday;
                   return (
                     <li key={d.weekday} className={styles.exRow}>
@@ -573,7 +600,7 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                           <span className={styles.exMeta}>
                             {" "}
                             · {DAY_NAMES[d.weekday]}
-                            {own ? " (today's plan)" : ""}
+                            {own ? ` (your usual ${DAY_NAMES[todayWd]})` : ""}
                           </span>
                         </div>
                         <div className={styles.exMeta}>
@@ -582,12 +609,24 @@ export default function PlanStep({ state, day, dateKey, edit, planned, onUseRout
                       </div>
                       <button
                         className={`${styles.btn} ${styles.btnSmall} ${current ? "" : styles.btnPrimary}`}
-                        disabled={current}
+                        disabled={current && !(makeUsual && !own)}
                         onClick={() => {
+                          if (makeUsual && !own) {
+                            // Swap: today's weekday takes this session, and the weekday that had it
+                            // takes today's old one. Entries that point at themselves are dropped.
+                            const map = { ...(state.settings.dayMap ?? {}) };
+                            const other = [0, 1, 2, 3, 4, 5, 6].find((wd) => usualWeekday(wd) === d.weekday);
+                            const mine = usualWeekday(todayWd);
+                            map[todayWd] = d.weekday;
+                            if (other != null && other !== todayWd) map[other] = mine;
+                            for (const k of Object.keys(map)) if (Number(k) === map[k]) delete map[k];
+                            setSettings({ dayMap: map });
+                          }
                           edit((dd) => {
-                            dd.planDay = own ? null : d.weekday;
+                            dd.planDay = own || makeUsual ? null : d.weekday;
                             dd.title = d.title;
                           });
+                          setMakeUsual(false);
                           setSessionOff({});
                           setSessionSwap({});
                           setGapOn({});
