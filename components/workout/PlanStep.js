@@ -9,7 +9,7 @@ import { liftPlan, liftSkipped, nextLiftDay } from "./LiftBlock";
 import { ACTIVE_EXERCISES, EXERCISE_BY_ID, searchExercises } from "@/lib/workout/exercises";
 import { missingAngles, suggestFor } from "@/lib/workout/angles";
 import { REGIONS, musclesFor } from "@/lib/workout/muscles";
-import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive, toKey } from "@/lib/workout/program";
+import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive, shiftDate, toKey } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
 import {
@@ -21,6 +21,7 @@ import {
   sessionFor,
   sessionIdOf,
   stageNotes,
+  typeOf,
   upcoming,
 } from "@/lib/workout/bikini";
 
@@ -55,6 +56,7 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
       : null;
   const sessionId = chosenId ?? projected?.id ?? due?.id;
   const planSession = bikini ? sessionFor(dateKey, sessionId) : null;
+  const yesterdayType = bikini ? typeOf(state.logs[shiftDate(dateKey, -1)], dateKey) : null;
   const rotTitle = (id) =>
     rotationFor(dateKey)
       .find((r) => r.id === id)
@@ -628,7 +630,10 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
                     <div className={styles.grow}>
                       <div className={styles.exName} style={current ? { color: "var(--accent)" } : undefined}>
                         {d.title}
-                        <span className={styles.exMeta}> {own ? " · next in rotation" : ""}</span>
+                        <span className={styles.exMeta}>
+                          {own ? " · next in rotation" : ""}
+                          {!d.rest && d.type === yesterdayType ? ` · ${d.type} again after yesterday` : ""}
+                        </span>
                       </div>
                       <div className={styles.exMeta}>
                         {d.rest
