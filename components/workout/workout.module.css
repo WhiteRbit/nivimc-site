@@ -10,6 +10,7 @@
   --accent-soft: rgba(61, 139, 255, 0.15);
   --ok: #3ddc84;
   --ok-soft: rgba(61, 220, 132, 0.14);
+  --warn: #f2a93b;
 
   max-width: 760px;
   margin: 0 auto;
@@ -1349,4 +1350,18 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
+}
+
+/* Low-energy day (period, poor sleep, sick) */
+.lowRow {
+  margin: -4px 0 10px;
+  text-align: center;
+}
+
+.lowCard {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.lowCard .sectionTitle {
+  color: var(--warn);
 }

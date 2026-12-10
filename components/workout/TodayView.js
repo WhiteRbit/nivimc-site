@@ -14,7 +14,7 @@ import LiftBlock, { liftPlan, liftSkipped } from "./LiftBlock";
 import { exerciseMinutes, liftMinutes } from "@/lib/workout/builder";
 import { EXERCISE_BY_ID, customId } from "@/lib/workout/exercises";
 import { DAY_NAMES, LIFTS, accessoryTarget, fromKey, isBikini, isProgressive, shiftDate, weekdayOf } from "@/lib/workout/program";
-import { lastPerformance, newSet, postponeExercises, snapshotFromWeekday, viewDay, withDay } from "@/lib/workout/log";
+import { LOW_ENERGY_REASONS, lastPerformance, newSet, postponeExercises, snapshotFromWeekday, viewDay, withDay } from "@/lib/workout/log";
 
 const STEPS = [
   { id: "plan", label: "Plan" },
@@ -99,6 +99,8 @@ export default function TodayView({ state, update, dateKey, setDateKey, todayKey
           </button>
         ))}
       </nav>
+
+      {stage !== "done" && <LowEnergy day={day} edit={edit} />}
 
       {stage === "plan" && (
         <PlanStep
@@ -237,6 +239,7 @@ function WorkoutStep({ state, update, day, dateKey, edit, onSetDone, goTo }) {
           units={units}
           last={lastPerformance(state.logs, ex.exId, dateKey)}
           progressive={isProgressive(state.settings) || isBikini(state.settings)}
+          lowEnergy={Boolean(day.lowEnergy)}
           settings={state.settings}
           edit={edit}
           onMove={(by) => move(index, by)}
@@ -357,6 +360,7 @@ function ExerciseCard({
   onPostpone,
   nextLabel,
   dayLabel,
+  lowEnergy,
 }) {
   const info = EXERCISE_BY_ID[ex.exId];
   const allDone = ex.sets.length > 0 && ex.sets.every((s) => s.done);
@@ -382,10 +386,16 @@ function ExerciseCard({
         <div className={styles.grow}>
           <h3 className={styles.h3}>{info?.name ?? ex.exId}</h3>
           <div className={styles.exMeta}>{meta}</div>
-          {next && (
-            <div className={styles.exMeta} style={{ color: "var(--accent)" }}>
-              ↑ {next.text}
+          {lowEnergy && last ? (
+            <div className={styles.exMeta} style={{ color: "var(--warn)" }}>
+              Low-energy day: your last normal weight or about 10% less, stopping 1–2 reps early.
             </div>
+          ) : (
+            next && (
+              <div className={styles.exMeta} style={{ color: "var(--accent)" }}>
+                ↑ {next.text}
+              </div>
+            )
           )}
         </div>
         <HowTo exercise={info} />
@@ -423,5 +433,50 @@ function ExerciseCard({
         }}
       />
     </section>
+  );
+}
+
+// "Feeling low today?" Marks the day (period, poor sleep, sick…) so it's left out of
+// weight suggestions, progress charts and "your usual" routines. Undo any time.
+function LowEnergy({ day, edit }) {
+  const [open, setOpen] = useState(false);
+  const set = (reason) => edit((d) => (d.lowEnergy = reason ? { reason } : null));
+  if (day.lowEnergy) {
+    const label = LOW_ENERGY_REASONS.find((r) => r.id === day.lowEnergy.reason)?.label ?? "Low energy";
+    return (
+      <div className={`${styles.card} ${styles.lowCard}`} role="status">
+        <div className={styles.sectionHead}>
+          <span className={styles.sectionTitle}>Low-energy day · {label}</span>
+          <button className={styles.linkBtn} onClick={() => set(null)}>
+            Undo
+          </button>
+        </div>
+        <p style={{ marginTop: 4 }}>
+          Today won&apos;t count toward your progress or next weights. Go lighter or do fewer reps, stop 1–2 reps before failure, and drop a
+          set or an exercise if you need to.
+          {day.lowEnergy.reason === "period" ? " Eat at maintenance today, with some extra carbs, water and iron-rich food." : ""}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.lowRow}>
+      {!open ? (
+        <button className={styles.linkBtn} onClick={() => setOpen(true)}>
+          Feeling low today? Mark a low-energy day
+        </button>
+      ) : (
+        <div className={styles.chipScroll} style={{ marginTop: 0 }}>
+          {LOW_ENERGY_REASONS.map((r) => (
+            <button key={r.id} className={styles.chip} onClick={() => set(r.id)}>
+              {r.label}
+            </button>
+          ))}
+          <button className={styles.chip} onClick={() => setOpen(false)} aria-label="Cancel">
+            ✕
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

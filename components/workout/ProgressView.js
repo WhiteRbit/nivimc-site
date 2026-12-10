@@ -6,7 +6,7 @@ import { DAY_NAMES, fromKey, isBikini, shiftDate, squatTop, toKey, weekdayOf } f
 import { MILESTONES } from "@/lib/workout/bikini";
 import { REGIONS, heatLevel as level, weeklyVolume } from "@/lib/workout/muscles";
 import MuscleMap, { HeatLegend } from "./MuscleMap";
-import { dayHasActivity } from "@/lib/workout/log";
+import { LOW_ENERGY_REASONS, cycleInfo, dayHasActivity } from "@/lib/workout/log";
 import { EXERCISE_BY_ID } from "@/lib/workout/exercises";
 
 // Epley estimate of a one-rep max.
@@ -16,6 +16,7 @@ const e1rm = (w, r) => Math.round(w * (1 + (Math.max(1, r) - 1) / 30));
 function exercisePoints(logs, exId) {
   const assisted = EXERCISE_BY_ID[exId]?.assisted;
   return Object.keys(logs)
+    .filter((k) => !logs[k]?.lowEnergy)
     .sort()
     .map((date) => {
       const sets = (logs[date]?.exercises ?? [])
@@ -48,6 +49,7 @@ export default function ProgressView({ state, update, openDay }) {
   const exPoints = shownEx ? exercisePoints(logs, shownEx) : [];
 
   const tops = Object.keys(logs)
+    .filter((k) => !logs[k]?.lowEnergy)
     .sort()
     .map((k) => ({ date: k, ...squatTop(logs[k]?.squat) }))
     .filter((x) => x.weight > 0);
@@ -125,6 +127,8 @@ export default function ProgressView({ state, update, openDay }) {
           </ul>
         </section>
       )}
+
+      <LowEnergyDays logs={logs} openDay={openDay} />
 
       <section className={styles.card}>
         <span className={styles.sectionTitle}>Lift progress</span>
@@ -324,5 +328,48 @@ function SquatChart({ points, units, label }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Days marked low-energy (left out of the charts above), and cycle timing once two or
+// more periods are marked.
+function LowEnergyDays({ logs, openDay }) {
+  const days = Object.keys(logs)
+    .filter((k) => logs[k]?.lowEnergy)
+    .sort()
+    .reverse();
+  if (!days.length) return null;
+  const cycle = cycleInfo(logs);
+  const fmt = (k) => fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return (
+    <section className={styles.card}>
+      <div className={styles.sectionHead}>
+        <span className={styles.sectionTitle}>Low-energy days</span>
+        <span className={styles.exMeta}>left out of the charts</span>
+      </div>
+      {cycle.average ? (
+        <p style={{ marginTop: 4 }}>
+          Your cycle averages {cycle.average} days. Next period expected around {fmt(cycle.next)}: plan a lighter day or two.
+        </p>
+      ) : (
+        cycle.starts.length === 1 && <p style={{ marginTop: 4 }}>Mark your next period too, and Sculpt will show your cycle length.</p>
+      )}
+      <ul className={styles.list}>
+        {days.slice(0, 8).map((k) => (
+          <li key={k} className={styles.exRow}>
+            <div className={styles.grow}>
+              <div className={styles.exName}>{fmt(k)}</div>
+              <div className={styles.exMeta}>
+                {LOW_ENERGY_REASONS.find((r) => r.id === logs[k].lowEnergy.reason)?.label ?? "Low energy"}
+                {logs[k].title ? ` · ${logs[k].title}` : ""}
+              </div>
+            </div>
+            <button className={styles.linkBtn} onClick={() => openDay(k)}>
+              Open
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
