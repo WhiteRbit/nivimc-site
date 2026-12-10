@@ -9,10 +9,10 @@ import { liftPlan, liftSkipped, nextLiftDay } from "./LiftBlock";
 import { ACTIVE_EXERCISES, EXERCISE_BY_ID, searchExercises } from "@/lib/workout/exercises";
 import { missingAngles, suggestFor } from "@/lib/workout/angles";
 import { REGIONS, musclesFor } from "@/lib/workout/muscles";
-import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive } from "@/lib/workout/program";
+import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive, shiftDate } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
-import { bikiniDay, focusRegions, learnedSession, stageNotes, usualWeekday, weekSessions } from "@/lib/workout/bikini";
+import { bikiniDay, catchUpSession, focusRegions, learnedSession, stageNotes, usualWeekday, weekSessions } from "@/lib/workout/bikini";
 
 // Step 1: daily lifts at the top, then pick muscles on the body and get exercises that
 // cover each one from every angle. "Add to today's workout" moves on to step 2.
@@ -35,7 +35,9 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
   // and "Short on time?" keeps only the first ones that fit.
   // The session can come from another weekday (day.planDay), and once you've logged it,
   // it shows your usual version: the exercises you actually did last time.
-  const planSession = bikini ? bikiniDay(dateKey, day.planDay) : null;
+  // Today's usual session was trained in the last two days? Do one this week still needs.
+  const catchUp = bikini && day.planDay == null && !day.title && !day.exercises.length ? catchUpSession(state.logs, dateKey) : null;
+  const planSession = bikini ? bikiniDay(dateKey, day.planDay ?? catchUp?.weekday) : null;
   const [usePlan, setUsePlan] = useState(false); // show the plan's exercises instead of your usual
   const [pickingDay, setPickingDay] = useState(false);
   const learned = planSession ? learnedSession(planSession, state.logs, dateKey, (id) => EXERCISE_BY_ID[id]?.group === "core") : null;
@@ -247,6 +249,24 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
               </>
             )}
           </div>
+          {catchUp && (
+            <p className={styles.notice}>
+              You trained {catchUp.done} {catchUp.doneOn === shiftDate(dateKey, -1) ? "yesterday" : "two days ago"}, so today is{" "}
+              {catchUp.title} (not done yet this week).{" "}
+              <button
+                className={styles.linkBtn}
+                style={{ padding: 0 }}
+                onClick={() =>
+                  edit((dd) => {
+                    dd.planDay = usualWeekday(todayWd);
+                    dd.title = bikiniDay(dateKey).title;
+                  })
+                }
+              >
+                Do {catchUp.done} anyway
+              </button>
+            </p>
+          )}
           {stageNotes(dateKey).map((n) => (
             <p key={n} className={styles.notice}>
               {n}
