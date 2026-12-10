@@ -22,7 +22,7 @@ import {
   toKey,
   workoutsThisWeek,
 } from "@/lib/workout/program";
-import { phaseOf, setDayMap, weekOf, yearOf } from "@/lib/workout/bikini";
+import { phaseOf, weekOf, yearOf } from "@/lib/workout/bikini";
 import { registerCustom } from "@/lib/workout/exercises";
 import { IS_ARTIFACT } from "@/lib/workout/env";
 import { applyDocs, connectCloud, legacyFromDocs } from "@/lib/workout/cloud";
@@ -88,7 +88,6 @@ export default function WorkoutApp() {
   const installer = useInstallPrompt();
   const updateAvailable = useUpdateCheck();
   registerCustom(state.custom); // idempotent: makes added exercises visible everywhere
-  setDayMap(state.settings.dayMap); // the person's own weekday order for the Bikini Pro plan
 
   // Claude artifact: the log lives in the viewer's private database space and syncs
   // across devices. Until the first confirmed read nothing is written, so an old copy on

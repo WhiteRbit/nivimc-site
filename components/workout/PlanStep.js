@@ -9,10 +9,20 @@ import { liftPlan, liftSkipped, nextLiftDay } from "./LiftBlock";
 import { ACTIVE_EXERCISES, EXERCISE_BY_ID, searchExercises } from "@/lib/workout/exercises";
 import { missingAngles, suggestFor } from "@/lib/workout/angles";
 import { REGIONS, musclesFor } from "@/lib/workout/muscles";
-import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive, shiftDate } from "@/lib/workout/program";
+import { DAY_NAMES, LIFTS, fromKey, isBikini, isProgressive, toKey } from "@/lib/workout/program";
 import { newSet } from "@/lib/workout/log";
 import { buildWorkout, exerciseMinutes } from "@/lib/workout/builder";
-import { bikiniDay, catchUpSession, focusRegions, learnedSession, stageNotes, usualWeekday, weekSessions } from "@/lib/workout/bikini";
+import {
+  focusRegions,
+  learnedSession,
+  nextSession,
+  rotationFor,
+  rotationSessions,
+  sessionFor,
+  sessionIdOf,
+  stageNotes,
+  upcoming,
+} from "@/lib/workout/bikini";
 
 // Step 1: daily lifts at the top, then pick muscles on the body and get exercises that
 // cover each one from every angle. "Add to today's workout" moves on to step 2.
@@ -33,11 +43,22 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
 
   // Bikini Pro plan: today's session leads. Each exercise can be unticked or switched,
   // and "Short on time?" keeps only the first ones that fit.
-  // The session can come from another weekday (day.planDay), and once you've logged it,
-  // it shows your usual version: the exercises you actually did last time.
-  // Today's usual session was trained in the last two days? Do one this week still needs.
-  const catchUp = bikini && day.planDay == null && !day.title && !day.exercises.length ? catchUpSession(state.logs, dateKey) : null;
-  const planSession = bikini ? bikiniDay(dateKey, day.planDay ?? catchUp?.weekday) : null;
+  // The session comes from the rotation: the next one due after what you actually trained
+  // (a future date shows the projection), unless you picked one for the day. Once you've
+  // logged a session, it shows your usual version: the exercises you did last time.
+  const todayKey = toKey(new Date());
+  const chosenId = bikini ? sessionIdOf(day) : null;
+  const due = bikini ? nextSession(state.logs, dateKey) : null;
+  const projected =
+    bikini && !chosenId && dateKey > todayKey
+      ? upcoming(state.logs, todayKey, Math.round((fromKey(dateKey) - fromKey(todayKey)) / 864e5) + 1).at(-1)
+      : null;
+  const sessionId = chosenId ?? projected?.id ?? due?.id;
+  const planSession = bikini ? sessionFor(dateKey, sessionId) : null;
+  const rotTitle = (id) =>
+    rotationFor(dateKey)
+      .find((r) => r.id === id)
+      ?.title.replace(" (dumbbells and mat)", "") ?? "";
   const [usePlan, setUsePlan] = useState(false); // show the plan's exercises instead of your usual
   const [pickingDay, setPickingDay] = useState(false);
   const learned = planSession ? learnedSession(planSession, state.logs, dateKey, (id) => EXERCISE_BY_ID[id]?.group === "core") : null;
@@ -61,8 +82,6 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
   const sessionFits = sessionTimes.map((t) => !fit || t <= fit);
   const sessionChosen = sessionRows.filter((e, i) => !isOff(e) && sessionFits[i]);
   const fitsFor = (e) => sessionFits[sessionRows.indexOf(e)] ?? true;
-  const todayWd = fromKey(dateKey).getDay();
-  const [makeUsual, setMakeUsual] = useState(false); // switch-day sheet: keep the swap every week
   const trimSession = Boolean(session && !session.rest && sessionRows.length); // time chips trim the plan
 
   // Angles the session misses for the muscles it works hardest: suggested, unticked.
@@ -100,6 +119,7 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
       });
     }
     if (!d.title && sessionChosen.length) d.title = session.title;
+    if (!d.session && sessionChosen.length) d.session = session.id;
   };
   const rows = suggestFor(regions, inWorkout);
   const pick = (r) => choice[r.key] ?? r.exId;
@@ -235,7 +255,11 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
             </button>
           </div>
           <div className={styles.exMeta}>
-            {session.weekday !== usualWeekday(todayWd) ? `${DAY_NAMES[session.weekday]}'s session · ` : ""}
+            {chosenId
+              ? "Your pick for today · "
+              : due?.after && !projected
+                ? `Next in your rotation, after ${rotTitle(due.after.id)} (${DAY_NAMES[fromKey(due.after.key).getDay()].slice(0, 3)}) · `
+                : ""}
             {learned && !usePlan
               ? `Your usual, from ${DAY_NAMES[fromKey(learned.from).getDay()].slice(0, 3)} ${learned.from.slice(5).replace("-", "/")}`
               : "Bikini Pro plan"}
@@ -249,33 +273,29 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
               </>
             )}
           </div>
-          {catchUp && (
-            <p className={styles.notice}>
-              You trained {catchUp.done} {catchUp.doneOn === shiftDate(dateKey, -1) ? "yesterday" : "two days ago"}, so today is{" "}
-              {catchUp.title} (not done yet this week).{" "}
-              <button
-                className={styles.linkBtn}
-                style={{ padding: 0 }}
-                onClick={() =>
-                  edit((dd) => {
-                    dd.planDay = usualWeekday(todayWd);
-                    dd.title = bikiniDay(dateKey).title;
-                  })
-                }
-              >
-                Do {catchUp.done} anyway
-              </button>
-            </p>
-          )}
           {stageNotes(dateKey).map((n) => (
             <p key={n} className={styles.notice}>
               {n}
             </p>
           ))}
           {session.rest ? (
-            <p style={{ marginTop: 6 }}>
-              Rest and recover: an easy walk, stretching and good sleep. Recovery is when the muscle gets built.
-            </p>
+            <>
+              <p style={{ marginTop: 6 }}>
+                Rest and recover: an easy walk, stretching and good sleep. Recovery is when the muscle gets built.
+              </p>
+              <button
+                className={styles.linkBtn}
+                onClick={() => {
+                  const next = nextSession(state.logs, dateKey, { skipRest: true });
+                  edit((dd) => {
+                    dd.session = next.id;
+                    dd.title = sessionFor(dateKey, next.id).title;
+                  });
+                }}
+              >
+                Train anyway: {rotTitle(nextSession(state.logs, dateKey, { skipRest: true }).id)} →
+              </button>
+            </>
           ) : (
             <>
               <ul className={styles.list}>
@@ -590,77 +610,54 @@ export default function PlanStep({ state, day, dateKey, edit, setSettings, plann
           <div className={styles.modal} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Switch day">
             <div className={styles.sectionHead}>
               <div className={styles.grow}>
-                <div className={styles.sectionTitle}>Do another day&apos;s session</div>
-                <div className={styles.exMeta}>Equipment busy? Swap in a day that uses what&apos;s free.</div>
+                <div className={styles.sectionTitle}>Do another session today</div>
+                <div className={styles.exMeta}>
+                  Equipment busy? Pick what&apos;s free. The rotation carries on from what you train, so nothing gets skipped.
+                </div>
               </div>
               <button className={`${styles.btn} ${styles.btnSmall}`} onClick={() => setPickingDay(false)}>
                 Close
               </button>
             </div>
-            <label className={styles.toggle} style={{ marginTop: 10 }}>
-              <input type="checkbox" checked={makeUsual} onChange={(e) => setMakeUsual(e.target.checked)} />
-              Make it my usual for {DAY_NAMES[todayWd]}s (swaps the two days every week)
-            </label>
-            {Object.keys(state.settings.dayMap ?? {}).length > 0 && (
-              <button className={styles.linkBtn} onClick={() => setSettings({ dayMap: {} })}>
-                Go back to the plan&apos;s day order
-              </button>
-            )}
             <ul className={styles.list} style={{ marginTop: 8 }}>
-              {weekSessions(dateKey)
-                .filter((d) => !d.rest)
-                .map((d) => {
-                  const own = d.weekday === usualWeekday(todayWd);
-                  const current = d.weekday === session.weekday;
-                  return (
-                    <li key={d.weekday} className={styles.exRow}>
-                      <div className={styles.grow}>
-                        <div className={styles.exName} style={current ? { color: "var(--accent)" } : undefined}>
-                          {d.title}
-                          <span className={styles.exMeta}>
-                            {" "}
-                            · {DAY_NAMES[d.weekday]}
-                            {own ? ` (your usual ${DAY_NAMES[todayWd]})` : ""}
-                          </span>
-                        </div>
-                        <div className={styles.exMeta}>
-                          {(learnedSession(d, state.logs, dateKey)?.ex ?? d.ex).map((e) => EXERCISE_BY_ID[e.exId]?.name).join(" · ")}
-                        </div>
+              {rotationSessions(dateKey).map((d) => {
+                const own = d.id === (projected?.id ?? due?.id);
+                const current = d.id === session.id;
+                return (
+                  <li key={d.id} className={styles.exRow}>
+                    <div className={styles.grow}>
+                      <div className={styles.exName} style={current ? { color: "var(--accent)" } : undefined}>
+                        {d.title}
+                        <span className={styles.exMeta}> {own ? " · next in rotation" : ""}</span>
                       </div>
-                      <button
-                        className={`${styles.btn} ${styles.btnSmall} ${current ? "" : styles.btnPrimary}`}
-                        disabled={current && !(makeUsual && !own)}
-                        onClick={() => {
-                          if (makeUsual && !own) {
-                            // Swap: today's weekday takes this session, and the weekday that had it
-                            // takes today's old one. Entries that point at themselves are dropped.
-                            const map = { ...(state.settings.dayMap ?? {}) };
-                            const other = [0, 1, 2, 3, 4, 5, 6].find((wd) => usualWeekday(wd) === d.weekday);
-                            const mine = usualWeekday(todayWd);
-                            map[todayWd] = d.weekday;
-                            if (other != null && other !== todayWd) map[other] = mine;
-                            for (const k of Object.keys(map)) if (Number(k) === map[k]) delete map[k];
-                            setSettings({ dayMap: map });
-                          }
-                          edit((dd) => {
-                            dd.planDay = own || makeUsual ? null : d.weekday;
-                            dd.title = d.title;
-                          });
-                          setMakeUsual(false);
-                          setSessionOff({});
-                          setSessionSwap({});
-                          setGapOn({});
-                          setGapSwap({});
-                          setUsePlan(false);
-                          setFit(null);
-                          setPickingDay(false);
-                        }}
-                      >
-                        {current ? "Now" : "Do this"}
-                      </button>
-                    </li>
-                  );
-                })}
+                      <div className={styles.exMeta}>
+                        {d.rest
+                          ? "Walk, stretch, sleep."
+                          : (learnedSession(d, state.logs, dateKey)?.ex ?? d.ex).map((e) => EXERCISE_BY_ID[e.exId]?.name).join(" · ")}
+                      </div>
+                    </div>
+                    <button
+                      className={`${styles.btn} ${styles.btnSmall} ${current ? "" : styles.btnPrimary}`}
+                      disabled={current}
+                      onClick={() => {
+                        edit((dd) => {
+                          dd.session = own ? null : d.id;
+                          dd.title = own ? null : d.title;
+                        });
+                        setSessionOff({});
+                        setSessionSwap({});
+                        setGapOn({});
+                        setGapSwap({});
+                        setUsePlan(false);
+                        setFit(null);
+                        setPickingDay(false);
+                      }}
+                    >
+                      {current ? "Now" : "Do this"}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>
